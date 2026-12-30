@@ -681,20 +681,6 @@ bool Function _actorHasArmedFade(Actor a)
     return false
 EndFunction
 
-Function _onTrackedActorAttached(Actor target)
-    if target == None || !IsTrackedActor(target)
-        return
-    endif
-    _setActorSuspended(target, false)
-EndFunction
-
-Function _onTrackedActorDetached(Actor target)
-    if target == None || !IsTrackedActor(target)
-        return
-    endif
-    _setActorSuspended(target, true)
-EndFunction
-
 bool Property _arraysReady = false Auto Hidden
 ; v0.1.20: fires MTF_FrameworkReady exactly once per save load (gated in
 ; OnUpdate's slow tick after at least one plugin has registered). External
@@ -8568,8 +8554,8 @@ int _rotIdx = 0
 
 Function _processTrackedActorOnce(Actor target)
 {Eval, draw, lifecycle one tracked actor. Updates roster membership for
- pulse on tier transition. Step 6 gates: skip when suspended (cell detach),
- killed, missing 3D, or farther than SUBJECT_EVAL_RADIUS from the player.
+ pulse on tier transition. Step 6 gates: skip when killed, suspended
+ (missing 3D), or farther than SUBJECT_EVAL_RADIUS from the player.
  Out-of-range actors that have an active pulse roster slot stay on the
  roster — the pulse hot path issues NiOverride writes regardless of
  visibility and the cost per slot is trivial. They get evicted on tier
@@ -8577,19 +8563,21 @@ Function _processTrackedActorOnce(Actor target)
     if target == None
         return
     endif
-    if _getActorSuspended(target)
-        return
-    endif
     if _getActorKilled(target)
         return
     endif
+    ; Suspend and resume are polled here, not event-driven: see
+    ; MTF_HitListener._registerLifecycleEvents. Unloaded actors keep their
+    ; pulse roster entry, because it is only added back on a tier change.
+    bool suspended = _getActorSuspended(target)
     if !target.Is3DLoaded()
-        ; Treat unloaded actors as suspended even if we missed the
-        ; OnObjectUnloaded event (e.g. registration was set up after
-        ; the actor already unloaded).
-        _setActorSuspended(target, true)
-        _rosterRemoveActor(target)
+        if !suspended
+            _setActorSuspended(target, true)
+        endif
         return
+    endif
+    if suspended
+        _setActorSuspended(target, false)
     endif
     if PlayerRef != None && target.GetDistance(PlayerRef) > SUBJECT_EVAL_RADIUS()
         return

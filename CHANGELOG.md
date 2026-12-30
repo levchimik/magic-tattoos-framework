@@ -4,6 +4,16 @@ All notable changes to Magic Tattoos Framework are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/);
 versions are the Nexus release tags.
 
+## [Unreleased]
+
+### Fixed
+
+- **Crash on fast travel and other area changes.** The framework no longer
+  listens for powerofthree's Papyrus Extender load/unload events, which can
+  crash the game when an actor is deleted right after loading. Tracked actors
+  are now paused and resumed by the regular update instead. Existing saves are
+  cleaned up on load.
+
 ## [v0.7.0] — 2026-07-16
 
 ### Added
