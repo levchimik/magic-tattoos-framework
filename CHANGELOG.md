@@ -4,6 +4,16 @@ All notable changes to Magic Tattoos Framework are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/);
 versions are the Nexus release tags.
 
+## [Unreleased]
+
+### Changed
+
+- **NPC and follower tattoos start at the player's overlay slots.** They now
+  use the MCM *Overlay slot* settings instead of always going above the highest
+  slot in use. If another mod already uses those slots on an NPC, the tattoo
+  takes the nearest gap that fits. Slots that other mods have cleared count as
+  free. Existing NPC tattoos move once, and again whenever a setting changes.
+
 ## [v0.7.0] — 2026-07-16
 
 ### Added

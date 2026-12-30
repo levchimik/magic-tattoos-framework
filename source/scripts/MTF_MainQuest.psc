@@ -183,7 +183,7 @@ EndFunction
 
 ; ── Multi-tattoo: overlay area helpers ──────────────────────────────────────
 ; v0.1.17 Phase 1 (multi-area): all 4 NiOverride overlay pools are exposed.
-; The area-keyed helpers (_numOverlays, _findFirstFreeOverlaySlotNPC,
+; The area-keyed helpers (_numOverlays, _findSlotRunNPC,
 ; _drawOverlayForActorAt, _apply/_clearOverlayDeferred) already accept area
 ; and format node names as `area + " [ovl" + N + "]"`. Callers that walk
 ; this list (AddAppliedPreset, _drawPresetOnActor, _compactAppliedPresets)
@@ -277,26 +277,128 @@ int Function _numOverlays(string area)
     return 0
 EndFunction
 
-int Function _findFirstFreeOverlaySlotNPC(Actor target, string area)
-{Scan an NPC's overlay slots top-down. Returns the index above the
- highest slot with any active NodeOverride at key 9 (texture). Used at
- apply time to stack a new preset above other mods' overlays (and our
- own previously-applied presets). Gaps from removed presets are not
- reclaimed — that's by design.}
-    if target == None
-        return 0
+; ── NPC overlay slot placement ──────────────────────────────────────────────
+; NPC presets start at the player's <Area>OverlaySlot, so the MCM sliders keep
+; the slots below free for other overlay mods on everyone. Unlike the player's,
+; they step past slots another mod already uses on that NPC. If there is no room
+; at or above the slider value, any gap that fits is used instead.
+
+bool Function _slotFreeOnNPC(Actor target, bool isFemale, string area, int slot)
+{True if no mod draws in this slot. A cleared slot often keeps a texture
+ override pointing at the blank default.dds, so that counts as free.}
+    string node = area + " [ovl" + slot + "]"
+    if !NiOverride.HasNodeOverride(target, isFemale, node, 9, 0)
+        return true
     endif
+    string tex = NiOverride.GetNodeOverrideString(target, isFemale, node, 9, 0)
+    return tex == "" || tex == "actors\\character\\overlays\\default.dds" || tex == "textures\\actors\\character\\overlays\\default.dds"
+EndFunction
+
+bool Function _slotReservedByPreset(Actor target, string area, int slot)
+{True if one of our presets on this actor reserved the slot. A reserved slot
+ can look free, because a tier with fewer layers leaves the rest blank.}
+    int n = GetActorPresetCount(target)
+    int i = 0
+    while i < n
+        string nm = GetActorPresetAt(target, i)
+        int b = _getActorPresetBase(target, nm, area)
+        if b >= 0 && slot >= b && slot < b + _getActorPresetLayers(target, nm, area)
+            return true
+        endif
+        i += 1
+    endwhile
+    return false
+EndFunction
+
+int Function _scanSlotRunNPC(Actor target, string area, int from, int want, bool ignoreOwn)
+{First slot >= `from` that begins `want` consecutive usable slots, or -1.
+ With ignoreOwn, slots our own presets reserved count as usable.}
     bool isFemale = target.GetLeveledActorBase().GetSex() as bool
     int total = _numOverlays(area)
-    int i = total - 1
-    while i >= 0
-        string node = area + " [ovl" + i + "]"
-        if NiOverride.HasNodeOverride(target, isFemale, node, 9, 0)
-            return i + 1
+    int run = 0
+    int i = from
+    while i < total
+        bool usable
+        if _slotReservedByPreset(target, area, i)
+            usable = ignoreOwn
+        else
+            usable = _slotFreeOnNPC(target, isFemale, area, i)
         endif
-        i -= 1
+        if usable
+            run += 1
+            if run >= want
+                return i - want + 1
+            endif
+        else
+            run = 0
+        endif
+        i += 1
     endwhile
-    return 0
+    return -1
+EndFunction
+
+int Function _findSlotRunNPC(Actor target, string area, int want, bool ignoreOwn = false)
+{Where to put `want` layers on an NPC, or -1 if they don't fit anywhere.
+ Prefers the player's base slot and up, above our presets already there so a
+ newer preset still draws on top.}
+    if target == None || want <= 0
+        return -1
+    endif
+    int from = _areaBaseSlot(area)
+    if !ignoreOwn
+        int n = GetActorPresetCount(target)
+        int i = 0
+        while i < n
+            string nm = GetActorPresetAt(target, i)
+            int b = _getActorPresetBase(target, nm, area)
+            if b >= 0
+                int above = b + _getActorPresetLayers(target, nm, area)
+                if above > from
+                    from = above
+                endif
+            endif
+            i += 1
+        endwhile
+    endif
+    int found = _scanSlotRunNPC(target, area, from, want, ignoreOwn)
+    if found < 0 && from > 0
+        found = _scanSlotRunNPC(target, area, 0, want, ignoreOwn)
+    endif
+    return found
+EndFunction
+
+int Function _reservedLayersTotal(Actor target, string area)
+    int sum = 0
+    int n = GetActorPresetCount(target)
+    int i = 0
+    while i < n
+        sum += _getActorPresetLayers(target, GetActorPresetAt(target, i), area)
+        i += 1
+    endwhile
+    return sum
+EndFunction
+
+Function _moveToBaseSlots(Actor target)
+{Re-pack an NPC's presets for the current MCM base slots. If other mods'
+ overlays leave no single block for the whole stack in some area, the presets
+ stay where they are: re-packing into smaller gaps could cost them layers.}
+    string[] parts = _OVERLAY_PARTS()
+    int p = 0
+    while p < parts.Length
+        int layers = _reservedLayersTotal(target, parts[p])
+        if layers > 0 && _findSlotRunNPC(target, parts[p], layers, true) < 0
+            StorageUtil.SetStringValue(target, "mtf.slotbase", _baseSlotSignature())
+            return
+        endif
+        p += 1
+    endwhile
+    _compactAppliedPresets(target)
+EndFunction
+
+string Function _baseSlotSignature()
+{The four MCM base slots an NPC's presets were placed for. A mismatch with the
+ value stored on the NPC means they need re-packing.}
+    return OverlaySlot + "," + FaceOverlaySlot + "," + HandOverlaySlot + "," + FeetOverlaySlot
 EndFunction
 
 ; ── Per-slot effect lists ────────────────────────────────────────────────────
@@ -6048,7 +6150,9 @@ endFunction
 
 Function _compactAppliedPresets(Actor target)
 {Re-pack every applied preset's slot range tight against the floor.
- Floor = OverlaySlot + player base for the player, scan result for NPCs.
+ Floor = OverlaySlot + player base for the player. NPCs get one block for
+ the whole stack from _findSlotRunNPC, or a gap per preset if other mods'
+ overlays leave no block big enough.
  Each remaining preset (in mtf.presets order) gets its stored base
  rewritten and is re-stamped at the new location. Reserved layer counts
  are preserved; we don't try to grow truncated reservations back.
@@ -6066,6 +6170,11 @@ Function _compactAppliedPresets(Actor target)
     bool isPlayer = (target == PlayerRef)
     bool isFemale = target.GetLeveledActorBase().GetSex() as bool
     string[] parts = _OVERLAY_PARTS()
+    if !isPlayer
+        ; Before the slow part, so a slider change during it still shows up
+        ; as a mismatch on the next pass.
+        StorageUtil.SetStringValue(target, "mtf.slotbase", _baseSlotSignature())
+    endif
 
     ; Step 1: clear every applied preset's stored slot range so the next
     ; scan sees only external overlays. Also kill all C++ pulse entries
@@ -6088,6 +6197,11 @@ Function _compactAppliedPresets(Actor target)
                         c += 1
                     endwhile
                 endif
+                if !isPlayer && r > 0
+                    ; Not placed yet, so the slot search in step 2 doesn't
+                    ; treat the old position as taken.
+                    _setActorPresetBase(target, nm, ar, -1)
+                endif
                 pp += 1
             endwhile
         endif
@@ -6101,11 +6215,13 @@ Function _compactAppliedPresets(Actor target)
         string area = parts[p]
         int total = _numOverlays(area)
         int floor
+        bool oneBlock = true
         if isPlayer
             ; v0.1.17 Phase 2 (multi-area): per-area MCM base slot via helper.
             floor = _areaBaseSlot(area) + _playerBaseLayers(area)
         else
-            floor = _findFirstFreeOverlaySlotNPC(target, area)
+            floor = _findSlotRunNPC(target, area, _reservedLayersTotal(target, area))
+            oneBlock = floor >= 0
         endif
         int j = 0
         while j < n
@@ -6114,7 +6230,13 @@ Function _compactAppliedPresets(Actor target)
                 int reserved = _getActorPresetLayers(target, nmJ, area)
                 if reserved > 0
                     int newReserved = reserved
-                    if floor + newReserved > total
+                    if !oneBlock
+                        floor = _findSlotRunNPC(target, area, newReserved)
+                        while floor < 0 && newReserved > 0
+                            newReserved -= 1
+                            floor = _findSlotRunNPC(target, area, newReserved)
+                        endwhile
+                    elseif floor + newReserved > total
                         newReserved = total - floor
                         if newReserved < 0
                             newReserved = 0
@@ -6728,11 +6850,13 @@ int Function AddAppliedPreset(Actor target, string name)
     int reservedAny = 0
     int wantAny = 0
     bool truncated = false
+    bool repack = false
     int p = 0
     while p < parts.Length
         string area = parts[p]
         int total = _numOverlays(area)
         int base = 0
+        int want = _computePresetReservedLayers(area, true)
         if isPlayer
             ; Stack after the player's MCM-driven base layer and any presets
             ; already applied. Each existing applied preset contributes its
@@ -6748,15 +6872,25 @@ int Function AddAppliedPreset(Actor target, string name)
                 j += 1
             endwhile
         else
-            ; NPC: scan top-down, stack above any existing overlay (ours or
-            ; another mod's).
-            base = _findFirstFreeOverlaySlotNPC(target, area)
+            base = _findSlotRunNPC(target, area, want)
         endif
-        int want = _computePresetReservedLayers(area, true)
         wantAny += want
         int reserved = 0
         int free = total - base
-        if free > 0 && want > 0
+        if want > 0 && base < 0
+            ; NPC only: no gap is big enough as things are.
+            int own = _reservedLayersTotal(target, area)
+            if own > 0 && _findSlotRunNPC(target, area, own + want, true) >= 0
+                ; It fits once this NPC's presets are packed together.
+                ; bases[p] stays -1 until _compactAppliedPresets places it.
+                repack = true
+                reserved = want
+                reservs[p] = want
+                reservedAny += want
+            elseif _findSlotRunNPC(target, area, 1) >= 0
+                reservedAny += 1   ; some room, but not enough: -7, not -6
+            endif
+        elseif free > 0 && want > 0
             reserved = want
             if reserved > free
                 reserved = free
@@ -6791,6 +6925,7 @@ int Function AddAppliedPreset(Actor target, string name)
     ; Persist tracking + per-(actor, preset, area) state.
     if isNewTracked
         StorageUtil.FormListAdd(self, "mtf.tracked", target, true)
+        StorageUtil.SetStringValue(target, "mtf.slotbase", _baseSlotSignature())
         _setActorSuspended(target, false)
         _setActorKilled(target, false)
     endif
@@ -6805,6 +6940,10 @@ int Function AddAppliedPreset(Actor target, string name)
     endwhile
     _setActorPresetTier(target, name, -1)
     _setActorPresetPulseStartRT(target, name, Utility.GetCurrentRealTime())
+    if repack
+        _compactAppliedPresets(target)
+        _loadPresetToScratch(name)   ; compaction loaded the other presets
+    endif
     _evalAndDrawPresetForActor(target, name)
     return 1
 EndFunction
@@ -6850,7 +6989,11 @@ Function RemoveAppliedPreset(Actor target, string name)
     _clearPresetOverlayForActor(target, name)
     _clearActorPresetState(target, name)
     ; Close the gap: re-pack remaining presets against the floor.
-    _compactAppliedPresets(target)
+    if target == PlayerRef
+        _compactAppliedPresets(target)
+    else
+        _moveToBaseSlots(target)
+    endif
     ; Broadcast removal as a tier transition (prevTier -> -1). The bridge
     ; uses this to invalidate per-actor caches (e.g. the SkyrimNet bridge's
     ; pre-rendered StorageUtil bio string) — without it the bio would show
@@ -7109,6 +7252,7 @@ Function _clearAllActorState(Actor target)
     endwhile
     StorageUtil.StringListClear(target, "mtf.presets")
     StorageUtil.UnsetIntValue(target, "mtf.suspended")
+    StorageUtil.UnsetStringValue(target, "mtf.slotbase")
     StorageUtil.UnsetIntValue(target, "mtf.killed")
     i = 0
     while i < 16
@@ -8597,6 +8741,11 @@ Function _processTrackedActorOnce(Actor target)
     int n = GetActorPresetCount(target)
     if n <= 0
         return
+    endif
+    ; Move the presets when an MCM base slot changed. NPCs set up by
+    ; older versions have no stored value, so they move once.
+    if StorageUtil.GetStringValue(target, "mtf.slotbase", "") != _baseSlotSignature()
+        _moveToBaseSlots(target)
     endif
     int i = 0
     bool needApply = false
