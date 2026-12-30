@@ -173,6 +173,12 @@ Global on/off and engine-wide settings.
 > for that pool (`skee64.ini`); non-Body pools default to ~3, so a 4-layer entry
 > on Face/Hand/Feet may be clamped. If a tattoo from another overlay mod
 > disappears or doubles up, move these bases to an unused range.
+>
+> **NPCs and followers** start at the same bases. If another mod already uses
+> those slots on an NPC, the tattoo takes the next gap above that fits, or a gap
+> below the base if there is none above. Changing a base moves the tattoos of
+> loaded NPCs within a few updates, and of the rest when they are next nearby. They stay put if
+> other mods leave no block of slots big enough for all of them.
 
 ---
 

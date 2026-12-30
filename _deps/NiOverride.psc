@@ -7,6 +7,7 @@ Function AddNodeOverrideInt(ObjectReference akActor, bool isFemale, string node,
 Function AddNodeOverrideFloat(ObjectReference akActor, bool isFemale, string node, int key, int index, float data, bool persist) global native
 Function ApplyNodeOverrides(ObjectReference akActor) global native
 bool Function HasNodeOverride(ObjectReference akActor, bool isFemale, string node, int key, int index) global native
+string Function GetNodeOverrideString(ObjectReference akActor, bool isFemale, string node, int key, int index) global native
 Function RemoveNodeOverride(ObjectReference akActor, bool isFemale, string node, int key, int index) global native
 
 int Function GetNumBodyOverlays() global native
