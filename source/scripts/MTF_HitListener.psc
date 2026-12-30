@@ -266,18 +266,19 @@ Function _rearmSlowTick()
 EndFunction
 
 ; ── PO3 PapyrusExtender lifecycle events ────────────────────────────────────
-; The PO3 OnActorKilled / OnObjectLoaded / OnObjectUnloaded events fire on
-; any ReferenceAlias registered with the global PO3_Events_Alias helpers,
-; regardless of which actor the alias is forced onto. We use the player
-; alias as a convenient host. Form type 43 = Actor.
-
-int Function FORMTYPE_ACTOR() global
-    return 43
-EndFunction
+; The PO3 OnActorKilled event fires on any ReferenceAlias registered with the
+; global PO3_Events_Alias helpers, regardless of which actor the alias is
+; forced onto. We use the player alias as a convenient host.
+;
+; Don't register for PO3's OnObjectLoaded / OnObjectUnloaded. PO3 queues a raw
+; pointer to the actor, and the game crashes if the actor is deleted before the
+; queue runs (seen on fast travel, PO3 6.3.0.1). MainQuest checks Is3DLoaded in
+; _processTrackedActorOnce instead. PO3 keeps registrations in the save, so
+; older saves need the explicit unregister.
 
 Function _registerLifecycleEvents()
     PO3_Events_Alias.RegisterForActorKilled(self)
-    PO3_Events_Alias.RegisterForObjectLoaded(self, FORMTYPE_ACTOR())
+    PO3_Events_Alias.UnregisterForAllObjectsLoaded(self)
 EndFunction
 
 Event OnActorKilled(Actor akVictim, Actor akKiller)
@@ -286,29 +287,5 @@ Event OnActorKilled(Actor akVictim, Actor akKiller)
         return
     endif
     h._onTrackedActorKilled(akVictim)
-EndEvent
-
-Event OnObjectLoaded(ObjectReference akRef, int aiFormType)
-    MTF_MainQuest h = _host()
-    if h == None
-        return
-    endif
-    Actor a = akRef as Actor
-    if a == None
-        return
-    endif
-    h._onTrackedActorAttached(a)
-EndEvent
-
-Event OnObjectUnloaded(ObjectReference akRef, int aiFormType)
-    MTF_MainQuest h = _host()
-    if h == None
-        return
-    endif
-    Actor a = akRef as Actor
-    if a == None
-        return
-    endif
-    h._onTrackedActorDetached(a)
 EndEvent
 
